@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RemoteCare Agent</string>
+    <string name="control_service_label">RemoteCare remote control</string>
+    <string name="control_service_description">Lets your IT support team tap, swipe and type on this device during a remote support session that you started. The support team cannot use it unless the RemoteCare Agent is connected.</string>
+</resources>

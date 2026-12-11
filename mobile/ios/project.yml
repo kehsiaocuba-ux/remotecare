@@ -1,0 +1,53 @@
+# XcodeGen spec:  brew install xcodegen && cd mobile/ios && xcodegen && open RemoteCareAgent.xcodeproj
+# Replace com.example / group.com.example with your own identifiers and set your Team in Xcode.
+name: RemoteCareAgent
+options:
+  bundleIdPrefix: com.example.remotecare
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  RemoteCareKit:
+    path: RemoteCareKit
+targets:
+  RemoteCareAgent:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: RemoteCareKit
+      - target: RemoteCareBroadcast
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: RemoteCare
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: Connects to your organisation's RemoteCare support console.
+    entitlements:
+      path: App/RemoteCareAgent.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.example.remotecare]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.remotecare.agent
+  RemoteCareBroadcast:
+    type: app-extension
+    platform: iOS
+    sources: [BroadcastExtension]
+    dependencies:
+      - package: RemoteCareKit
+      - sdk: ReplayKit.framework
+    info:
+      path: BroadcastExtension/Info.plist
+      properties:
+        CFBundleDisplayName: RemoteCare Screen
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: BroadcastExtension/RemoteCareBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.example.remotecare]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.remotecare.agent.broadcast
