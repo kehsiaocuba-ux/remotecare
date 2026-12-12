@@ -9,3 +9,11 @@ mobile/android/.gradle/
 mobile/android/app/build/
 mobile/android/local.properties
 mobile/ios/*.xcodeproj
+agent-go/dist/
+
+# secrets and local state - never commit
+agent.json
+*.pem
+*.log
+agent_token
+verify.ps1

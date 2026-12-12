@@ -88,6 +88,14 @@ python packaging/build.py console   # -> dist/RemoteCare Console/
 Installers that enroll the agent and start it at every logon are in `packaging/windows`,
 `packaging/macos` and `packaging/linux`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+### Go agent (recommended for deployment)
+
+`agent-go/` contains a second implementation of the agent in Go: a single ~6 MB static executable,
+about 9 MB of RAM, no Python on the client, standard library only. It uses the same protocol,
+`agent.json` and command-line options as the Python agent. Processes, files, shell and system
+information are complete on Windows, Linux and macOS; remote desktop is phase 2.
+See [agent-go/README.md](agent-go/README.md).
+
 ### Mobile
 
 * **Android**: `mobile/android` (Kotlin, no third-party dependencies, open in Android Studio and
@@ -115,6 +123,7 @@ sessions and every administrative action is written to the console's **audit log
 remotecare/common/    protocol framing, TLS/pinning/HMAC, enrollment codes
 remotecare/agent/     desktop agent (asyncio): core + handlers/{system,processes,files,shell,screen}
 remotecare/console/   server.py (asyncio, no GUI) + bridge.py (thread <-> Qt) + ui/ (PySide6)
+agent-go/             Go agent (standard library only, static binaries for Windows/Linux/macOS)
 mobile/android/       Android agent (Kotlin): MediaProjection + AccessibilityService
 mobile/ios/           iOS agent (Swift): Network.framework + ReplayKit broadcast extension
 packaging/            PyInstaller build script, Windows/macOS/Linux auto-start installers
@@ -126,7 +135,7 @@ docs/                 ARCHITECTURE, PROTOCOL, SECURITY, DEPLOYMENT, MOBILE
 
 ~~~bash
 pip install pytest
-python -m pytest tests                                  # 12 end-to-end tests (needs a display or Xvfb for screen tests)
+python -m pytest tests                                  # end-to-end + conformance tests (needs a display or Xvfb for screen tests)
 QT_QPA_PLATFORM=offscreen python tests/gui_smoke.py /tmp/shots   # drives the real GUI against a real agent
 ~~~
 
@@ -134,6 +143,9 @@ The end-to-end tests cover the TLS/pinning/HMAC handshake, identity tokens, impo
 rejection, processes (start/suspend/resume/priority/kill), multi-MB file and folder transfers,
 path-traversal protection, the shell, policy and consent, screen streaming (idle screens send
 nothing), mouse injection, and the heartbeat/half-open detection.
+
+`tests/test_conformance.py` runs the same protocol checks against every agent implementation
+(Python, and Go when built), as real subprocesses talking TLS to a real console server.
 
 ## Roadmap (suggested next steps)
 
@@ -143,3 +155,7 @@ nothing), mouse injection, and the heartbeat/half-open detection.
 * Wayland support via xdg-desktop-portal + PipeWire.
 * Hardware video encoding (H.264) for high-FPS sessions over slow links.
 * Android: installed-apps list/launch, rotation handling. iOS: MDM integration.
+
+## License
+
+RemoteCare is free and open-source software released under the [MIT License](LICENSE).

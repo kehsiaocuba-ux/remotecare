@@ -7,6 +7,7 @@ name = "remotecare"
 version = "0.1.0"
 description = "Cross-platform remote administration: GUI console + agents (remote desktop, processes, files, shell)"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = ["cryptography>=41", "psutil>=5.9"]
 
