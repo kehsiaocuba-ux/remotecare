@@ -316,19 +316,89 @@ def _key(name: str):
 
 
 # ------------------------------------------------------------------ clipboard
+class _WinClipboard:
+    """Win32 clipboard through ctypes (CF_UNICODETEXT): exact Unicode round trip, no console
+    code page involved (the previous PowerShell approach mangled non-ASCII text)."""
+    CF_UNICODETEXT = 13
+    GMEM_MOVEABLE = 0x0002
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes = ctypes
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.OpenClipboard.argtypes, u.OpenClipboard.restype = [wintypes.HWND], wintypes.BOOL
+        u.CloseClipboard.argtypes, u.CloseClipboard.restype = [], wintypes.BOOL
+        u.EmptyClipboard.argtypes, u.EmptyClipboard.restype = [], wintypes.BOOL
+        u.GetClipboardData.argtypes, u.GetClipboardData.restype = [wintypes.UINT], wintypes.HANDLE
+        u.SetClipboardData.argtypes, u.SetClipboardData.restype = [wintypes.UINT, wintypes.HANDLE], wintypes.HANDLE
+        k.GlobalAlloc.argtypes, k.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], wintypes.HGLOBAL
+        k.GlobalFree.argtypes, k.GlobalFree.restype = [wintypes.HGLOBAL], wintypes.HGLOBAL
+        k.GlobalLock.argtypes, k.GlobalLock.restype = [wintypes.HGLOBAL], ctypes.c_void_p
+        k.GlobalUnlock.argtypes, k.GlobalUnlock.restype = [wintypes.HGLOBAL], wintypes.BOOL
+        self.u, self.k = u, k
+
+    def _open(self):
+        for _ in range(20):          # another application may hold the clipboard briefly
+            if self.u.OpenClipboard(None):
+                return
+            time.sleep(0.025)
+        raise RuntimeError("the clipboard is in use by another application")
+
+    def get(self) -> str:
+        self._open()
+        try:
+            h = self.u.GetClipboardData(self.CF_UNICODETEXT)
+            if not h:
+                return ""            # empty or not text
+            p = self.k.GlobalLock(h)
+            if not p:
+                raise RuntimeError("GlobalLock failed")
+            try:
+                return self.ctypes.wstring_at(p)
+            finally:
+                self.k.GlobalUnlock(h)
+        finally:
+            self.u.CloseClipboard()
+
+    def set(self, text: str) -> None:
+        data = text.encode("utf-16-le") + b"\0\0"
+        self._open()
+        try:
+            self.u.EmptyClipboard()
+            h = self.k.GlobalAlloc(self.GMEM_MOVEABLE, len(data))
+            if not h:
+                raise RuntimeError("GlobalAlloc failed")
+            p = self.k.GlobalLock(h)
+            if not p:
+                self.k.GlobalFree(h)
+                raise RuntimeError("GlobalLock failed")
+            self.ctypes.memmove(p, data, len(data))
+            self.k.GlobalUnlock(h)
+            if not self.u.SetClipboardData(self.CF_UNICODETEXT, h):
+                self.k.GlobalFree(h)     # ownership is only transferred on success
+                raise RuntimeError("SetClipboardData failed")
+        finally:
+            self.u.CloseClipboard()
+
+
+def _utf8_env() -> dict:
+    # pbcopy/pbpaste choose the text encoding from the locale (agents started by launchd have none)
+    return dict(os.environ, LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8")
+
+
 def clipboard_get() -> str:
     if sys.platform == "win32":
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"], capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return r.stdout.decode("utf-8", "replace").rstrip("\r\n")
+        return _WinClipboard().get()
     if sys.platform == "darwin":
-        return subprocess.run(["pbpaste"], capture_output=True).stdout.decode("utf-8", "replace")
+        return subprocess.run(["pbpaste"], capture_output=True, env=_utf8_env()).stdout.decode("utf-8", "replace")
     for cmd in (["wl-paste", "-n"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-b", "-o"]):
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=5)
             if r.returncode == 0:
                 return r.stdout.decode("utf-8", "replace")
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired):
             continue
     raise RuntimeError("no clipboard tool available (install xclip, xsel or wl-clipboard)")
 
@@ -336,12 +406,10 @@ def clipboard_get() -> str:
 def clipboard_set(text: str) -> None:
     data = text.encode("utf-8")
     if sys.platform == "win32":
-        subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
-                       input=data, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True)
+        _WinClipboard().set(text)
         return
     if sys.platform == "darwin":
-        subprocess.run(["pbcopy"], input=data, check=True)
+        subprocess.run(["pbcopy"], input=data, check=True, env=_utf8_env())
         return
     for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-b", "-i"]):
         try:
@@ -350,7 +418,7 @@ def clipboard_set(text: str) -> None:
             p.communicate(data, timeout=5)
             if p.returncode == 0:
                 return
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired):
             continue
     raise RuntimeError("no clipboard tool available (install xclip, xsel or wl-clipboard)")
 

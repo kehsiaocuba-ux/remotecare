@@ -92,8 +92,9 @@ Installers that enroll the agent and start it at every logon are in `packaging/w
 
 `agent-go/` contains a second implementation of the agent in Go: a single ~6 MB static executable,
 about 9 MB of RAM, no Python on the client, standard library only. It uses the same protocol,
-`agent.json` and command-line options as the Python agent. Processes, files, shell and system
-information are complete on Windows, Linux and macOS; remote desktop is phase 2.
+`agent.json` and command-line options as the Python agent. Processes, files, shell, system
+information and remote desktop (view + control, multi-monitor, clipboard) work on Windows and Linux;
+on macOS remote control needs the agent to be built on a Mac (cgo), otherwise it is view only.
 See [agent-go/README.md](agent-go/README.md).
 
 ### Mobile

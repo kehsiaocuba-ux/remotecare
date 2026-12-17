@@ -1,0 +1,212 @@
+package agent
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// ConsentFeatures lists the features that can require the local user's approval.
+var ConsentFeatures = []string{"view", "control", "shell", "files", "processes"}
+
+// Policy is what this machine allows the console to do. It is enforced by the agent,
+// so a compromised or misconfigured console cannot exceed it. Same JSON as the Python agent.
+type Policy struct {
+	AllowProcesses  bool     `json:"allow_processes"`
+	AllowFiles      bool     `json:"allow_files"`
+	AllowShell      bool     `json:"allow_shell"`
+	AllowView       bool     `json:"allow_view"`
+	AllowControl    bool     `json:"allow_control"`
+	ConsentFor      []string `json:"consent_for"`
+	ConsentTimeout  int      `json:"consent_timeout"`
+	ConsentFallback string   `json:"consent_fallback"`
+	NotifyUser      bool     `json:"notify_user"`
+}
+
+// Config is compatible with the Python agent's agent.json.
+type Config struct {
+	Server       string  `json:"server"`
+	Fingerprint  string  `json:"fingerprint"`
+	Secret       string  `json:"secret"`
+	Name         string  `json:"name"`
+	Group        string  `json:"group"`
+	AgentID      string  `json:"agent_id"`
+	StateDir     string  `json:"state_dir"`
+	ReconnectMin float64 `json:"reconnect_min"`
+	ReconnectMax float64 `json:"reconnect_max"`
+	Policy       Policy  `json:"policy"`
+}
+
+// DefaultConfig returns the defaults (identical to the Python agent).
+func DefaultConfig() *Config {
+	return &Config{
+		ReconnectMin: 2,
+		ReconnectMax: 60,
+		Policy: Policy{
+			AllowProcesses: true, AllowFiles: true, AllowShell: true, AllowView: true, AllowControl: true,
+			ConsentFor: []string{"view", "control"}, ConsentTimeout: 30, ConsentFallback: "deny", NotifyUser: true,
+		},
+	}
+}
+
+// DefaultStateDir mirrors remotecare/agent/config.py default_state_dir().
+func DefaultStateDir() string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "windows":
+		base := os.Getenv("LOCALAPPDATA")
+		if base == "" {
+			base = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(base, "RemoteCare", "agent")
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "RemoteCare", "agent")
+	default:
+		base := os.Getenv("XDG_CONFIG_HOME")
+		if base == "" {
+			base = filepath.Join(home, ".config")
+		}
+		return filepath.Join(base, "remotecare-agent")
+	}
+}
+
+// LoadConfig reads a JSON config; missing fields keep their defaults.
+func LoadConfig(path string) (*Config, error) {
+	cfg := DefaultConfig()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Save writes the config with owner-only permissions.
+func (c *Config) Save(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// HostPort splits "host:port" (default port 47900).
+func (c *Config) HostPort() (string, int) {
+	s := c.Server
+	i := strings.LastIndex(s, ":")
+	if i <= 0 {
+		return strings.Trim(s, "[]"), 47900
+	}
+	port, err := strconv.Atoi(s[i+1:])
+	if err != nil {
+		return strings.Trim(s, "[]"), 47900
+	}
+	return strings.Trim(s[:i], "[]"), port
+}
+
+func (c *Config) statePath() string {
+	if c.StateDir != "" {
+		return c.StateDir
+	}
+	return DefaultStateDir()
+}
+
+// LoadToken returns the identity token issued by the console ("" if none).
+func (c *Config) LoadToken() string {
+	b, err := os.ReadFile(filepath.Join(c.statePath(), "agent_token"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// SaveToken stores the identity token issued on first enrollment.
+func (c *Config) SaveToken(token string) error {
+	d := c.statePath()
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, "agent_token"), []byte(token), 0o600)
+}
+
+// EnsureIdentity persists a stable agent id (shared with the Python agent).
+func (c *Config) EnsureIdentity() error {
+	if c.StateDir == "" {
+		c.StateDir = DefaultStateDir()
+	}
+	if c.Name == "" {
+		c.Name, _ = os.Hostname()
+	}
+	if c.AgentID != "" {
+		return nil
+	}
+	idFile := filepath.Join(c.StateDir, "agent_id")
+	if b, err := os.ReadFile(idFile); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		c.AgentID = strings.TrimSpace(string(b))
+		return nil
+	}
+	c.AgentID = newUUID()
+	if err := os.MkdirAll(c.StateDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(idFile, []byte(c.AgentID), 0o600)
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+// Enrollment is the content of an "RC1-..." code generated by the console.
+type Enrollment struct {
+	Server, Fingerprint, Secret, Group string
+	ConsentFor                         []string
+	HasConsent                         bool
+}
+
+// ParseEnrollCode decodes an RC1 code (see remotecare/common/enroll.py).
+func ParseEnrollCode(code string) (*Enrollment, error) {
+	code = strings.TrimSpace(code)
+	if !strings.HasPrefix(code, "RC1-") {
+		return nil, errors.New("not a RemoteCare enrollment code")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(code[4:], "="))
+	if err != nil {
+		return nil, fmt.Errorf("invalid enrollment code: %w", err)
+	}
+	var d struct {
+		S string    `json:"s"`
+		F string    `json:"f"`
+		K string    `json:"k"`
+		G string    `json:"g"`
+		C *[]string `json:"c"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("invalid enrollment code: %w", err)
+	}
+	if d.S == "" || d.F == "" || d.K == "" {
+		return nil, errors.New("invalid enrollment code: missing fields")
+	}
+	e := &Enrollment{Server: d.S, Fingerprint: d.F, Secret: d.K, Group: d.G}
+	if d.C != nil {
+		e.ConsentFor, e.HasConsent = *d.C, true
+	}
+	return e, nil
+}
